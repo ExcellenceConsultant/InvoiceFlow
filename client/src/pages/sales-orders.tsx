@@ -146,7 +146,7 @@ export default function SalesOrders() {
   const canCreate = user?.role !== "viewer";
   const canEdit = !!user;
   const canDelete = ["super_admin", "admin"].includes(user?.role || "");
-  const canConvert = user?.role !== "viewer";
+  const canConvert = !!user;
 
   // Form state for create/edit
   const [formCustomerId, setFormCustomerId] = useState("");

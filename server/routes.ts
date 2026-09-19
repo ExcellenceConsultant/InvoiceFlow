@@ -5020,7 +5020,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = (req as any).user;
       const order = await storage.getSalesOrder(req.params.id);
       if (!order) return res.status(404).json({ message: "Sales order not found" });
-      if (order.userId !== user.userId) return res.status(403).json({ message: "Forbidden" });
       if (order.status === "converted") return res.status(400).json({ message: "Sales order is already converted" });
       if (order.status === "cancelled") return res.status(400).json({ message: "Cannot convert a cancelled sales order" });
 
