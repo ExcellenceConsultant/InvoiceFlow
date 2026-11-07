@@ -22,6 +22,7 @@ export function usePermissions() {
     
     // Products/Inventory
     canManageProducts: role === "super_admin" || role === "admin",
+    canChangePrices: role === "super_admin",
     canViewProducts: true,
     
     // Product Schemes

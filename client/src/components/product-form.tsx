@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { usePermissions } from "@/hooks/usePermissions";
 
 const productSchema = z.object({
   name: z.string().min(1, "Product name is required"),
@@ -35,6 +36,7 @@ interface ProductFormProps {
 }
 
 export function ProductForm({ onClose, product }: ProductFormProps) {
+  const { canChangePrices } = usePermissions();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   
@@ -68,6 +70,10 @@ export function ProductForm({ onClose, product }: ProductFormProps) {
         grossWeight: data.grossWeight?.toString() || null,
         netWeight: data.netWeight?.toString() || null,
       };
+      if (!canChangePrices && product) {
+        delete (payload as any).basePrice;
+        delete (payload as any).salesPrice;
+      }
       
       // Only add date for new products
       if (!product) {
@@ -168,6 +174,8 @@ export function ProductForm({ onClose, product }: ProductFormProps) {
                   <Label htmlFor="basePrice">Base Price (USD) *</Label>
                   <Input
                     id="basePrice"
+                    readOnly={!canChangePrices}
+                    aria-readonly={!canChangePrices}
                     type="number"
                     step="0.01"
                     min="0"
@@ -184,6 +192,8 @@ export function ProductForm({ onClose, product }: ProductFormProps) {
                   <Label htmlFor="salesPrice">Sales Price (USD)</Label>
                   <Input
                     id="salesPrice"
+                    readOnly={!canChangePrices}
+                    aria-readonly={!canChangePrices}
                     type="number"
                     step="0.01"
                     min="0"
@@ -197,6 +207,9 @@ export function ProductForm({ onClose, product }: ProductFormProps) {
                 </div>
               </div>
 
+              {!canChangePrices && (
+                <p className="text-sm text-muted-foreground">Only Super Admin can change Base Price and Sales Price.</p>
+              )}
               <div className="space-y-2">
                 <Label htmlFor="schemeDescription">Scheme Description</Label>
                 <Textarea

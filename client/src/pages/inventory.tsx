@@ -531,7 +531,8 @@ export default function Inventory() {
             <Button 
               variant="secondary" 
               onClick={() => fileInputRef.current?.click()} 
-              disabled={importExcelMutation.isPending || !permissions.canManageProducts}
+              disabled={importExcelMutation.isPending || !permissions.canManageProducts || !permissions.canChangePrices}
+              title={!permissions.canChangePrices ? "Only Super Admin can import inventory prices." : undefined}
               data-testid="button-import-excel"
             >
               <Upload className="mr-2" size={16} />

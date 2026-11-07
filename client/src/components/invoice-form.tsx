@@ -26,6 +26,7 @@ import { Gift, NotebookPen, Plus, Save, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { usePermissions } from "@/hooks/usePermissions";
 
 const DEFAULT_NOTES = `1. All matters related to this invoice or the goods shall be governed by the laws of Pennsylvania, and all disputes related here to shall be adjudicated exclusively in the state or federal courts located in  Pennsylvania.
 2. Overdue balances subject to finance charge of 2 %  per month.
@@ -87,6 +88,7 @@ const OVERDUE_CREDIT_HOLD_MESSAGE =
   "This customer has outstanding payments overdue by 90+ days. You cannot create new Invoice or Sales Order.";
 
 export default function InvoiceForm({ invoice, onClose, onSuccess }: Props) {
+  const { canChangePrices } = usePermissions();
   const isEditMode = !!invoice;
   const [lineItems, setLineItems] = useState([
     {
@@ -516,6 +518,7 @@ export default function InvoiceForm({ invoice, onClose, onSuccess }: Props) {
   });
 
   const updateLineItem = (index: number, field: string, value: any) => {
+    if (field === "unitPrice" && !canChangePrices) return;
     const updatedItems = [...lineItems];
     updatedItems[index] = { ...updatedItems[index], [field]: value };
 
@@ -1571,6 +1574,9 @@ export default function InvoiceForm({ invoice, onClose, onSuccess }: Props) {
                               type="number"
                               step="0.01"
                               value={item.unitPrice}
+                              readOnly={!canChangePrices}
+                              aria-readonly={!canChangePrices}
+                              title={!canChangePrices ? "Only Super Admin can change invoice prices." : undefined}
                               onChange={(e) =>
                                 updateLineItem(
                                   index,

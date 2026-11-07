@@ -20,6 +20,7 @@ import { isAuthenticated, requireRole } from "./auth";
 import { registerAuthRoutes } from "./authRoutes";
 import { quickBooksService } from "./services/quickbooks";
 import { storage } from "./storage";
+import { PRICE_PERMISSION_MESSAGE, samePrice, validateInvoicePrices } from "./services/price-permissions";
 
 /**
  * Computes invoice subtotal and total from saved line items.
@@ -927,6 +928,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         userId: user.userId,
       };
 
+      if (user.role !== "super_admin" &&
+          (!samePrice(productData.basePrice, 0) || !samePrice(productData.salesPrice, 0))) {
+        return res.status(403).json({ message: PRICE_PERMISSION_MESSAGE });
+      }
+
       const product = await storage.createProduct(productData);
       console.log("Product created successfully:", product.id, product.name);
       res.json(product);
@@ -939,7 +945,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put("/api/products/:id", async (req, res) => {
+  app.put("/api/products/:id", isAuthenticated, async (req, res) => {
     try {
       console.log("Updating product with data:", req.body);
 
@@ -953,6 +959,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
+      const existing = await storage.getProduct(req.params.id);
+      if (!existing) return res.status(404).json({ message: "Product not found" });
+      if ((req as any).user.role !== "super_admin") {
+        for (const field of ["basePrice", "salesPrice"] as const) {
+          if (validation.data[field] !== undefined &&
+              !samePrice(validation.data[field], existing[field])) {
+            return res.status(403).json({ message: PRICE_PERMISSION_MESSAGE });
+          }
+          // Preserve exact stored values, including null, on unrelated edits.
+          delete validation.data[field];
+        }
+      }
       const product = await storage.updateProduct(
         req.params.id,
         validation.data,
@@ -1367,6 +1385,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         userId: user.userId,
       };
 
+      const priceError = await validateInvoicePrices(storage, user, invoiceData, lineItems);
+      if (priceError) return res.status(403).json({ message: priceError });
+
       // Check inventory for AR invoices before creating
       if (invoice.invoiceType === "receivable") {
         if (invoiceData.customerId) {
@@ -1771,6 +1792,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Get existing line items for inventory adjustment
       const existingLineItems = await storage.getInvoiceLineItems(invoiceId);
+
+      const priceError = await validateInvoicePrices(
+        storage, (req as any).user, invoiceData, lineItems, existingLineItems,
+      );
+      if (priceError) return res.status(403).json({ message: priceError });
 
       // For AP invoices, revert old inventory changes before applying new ones
       if (existingInvoice.invoiceType === "payable") {
@@ -3951,6 +3977,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post(
     "/api/migrate/sales-price-from-ar-invoices",
     isAuthenticated,
+    requireRole(["super_admin"]),
     async (req, res) => {
       try {
         const userId = (req as any).user?.userId;

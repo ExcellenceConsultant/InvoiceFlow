@@ -1,0 +1,1 @@
+- [Price authority](price-authority.md) — Only Super Admin may change inventory prices or override invoice rates; preserve historical rates on unrelated edits.
