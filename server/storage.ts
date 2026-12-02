@@ -160,6 +160,7 @@ export interface IStorage {
 
   // Sales Orders
   getSalesOrders(userId?: string): Promise<SalesOrder[]>;
+  getSalesOrderNumbers(): Promise<string[]>;
   getSalesOrder(id: string): Promise<SalesOrder | undefined>;
   getSalesOrderByExternalId(externalId: string, userId: string): Promise<SalesOrder | undefined>;
   getSalesOrderLineItems(salesOrderId: string): Promise<SalesOrderLineItem[]>;
@@ -887,6 +888,10 @@ export class MemStorage implements IStorage {
   // Sales Orders (MemStorage stubs — not used in production)
   private salesOrdersMap: Map<string, SalesOrder> = new Map();
   private salesOrderLineItemsMap: Map<string, SalesOrderLineItem> = new Map();
+
+  async getSalesOrderNumbers(): Promise<string[]> {
+    return Array.from(this.salesOrdersMap.values()).map((order) => order.orderNumber);
+  }
 
   async getSalesOrders(userId: string): Promise<SalesOrder[]> {
     return Array.from(this.salesOrdersMap.values()).filter(o => o.userId === userId);

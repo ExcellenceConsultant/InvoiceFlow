@@ -21,6 +21,9 @@ import { registerAuthRoutes } from "./authRoutes";
 import { quickBooksService } from "./services/quickbooks";
 import { storage } from "./storage";
 import { PRICE_PERMISSION_MESSAGE, samePrice, validateInvoicePrices } from "./services/price-permissions";
+import { SoSeriesService, SoSeriesError, incomingSoNumber, incomingPurchaseOrder } from "./services/so-series";
+
+const soSeries = new SoSeriesService(() => storage.getSalesOrderNumbers());
 
 /**
  * Computes invoice subtotal and total from saved line items.
@@ -4896,6 +4899,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // ─── Sales Orders ─────────────────────────────────────────────────────────
 
+  app.get("/api/sales-orders/series", isAuthenticated, async (_req, res) => {
+    try {
+      res.json({ success: true, data: await soSeries.getLatest() });
+    } catch (error) {
+      res.status(error instanceof SoSeriesError ? error.status : 500).json({
+        message: error instanceof SoSeriesError ? error.message : "Failed to fetch SO series",
+      });
+    }
+  });
+
+  app.post("/api/sales-orders/:id/sync-series", isAuthenticated, async (req, res) => {
+    try {
+      const order = await storage.getSalesOrder(req.params.id);
+      if (!order) return res.status(404).json({ message: "Sales order not found" });
+      const result = await soSeries.sync(order.orderNumber);
+      res.status(result.success ? 200 : 503).json(result);
+    } catch (error) {
+      res.status(error instanceof SoSeriesError ? error.status : 500).json({
+        message: error instanceof SoSeriesError ? error.message : "Failed to sync SO series",
+      });
+    }
+  });
+
   app.get("/api/sales-orders", isAuthenticated, async (req, res) => {
     try {
       const orders = await storage.getSalesOrders();
@@ -4930,9 +4956,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      const orderNumber = order.orderNumber || await storage.getNextSalesOrderNumber(user.userId);
-
-      const createdOrder = await storage.createSalesOrder({
+      // Allocate on the server; callers cannot override the manual order series.
+      const { order: createdOrder, seriesSync } = await soSeries.create((orderNumber) => storage.createSalesOrder({
         orderNumber,
         customerId: order.customerId || null,
         customerName: order.customerName || null,
@@ -4948,7 +4973,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         total: order.total || "0",
         convertedInvoiceId: null,
         userId: user.userId,
-      });
+      }));
 
       const createdLineItems = [];
       for (const item of lineItems) {
@@ -4969,9 +4994,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         createdLineItems.push(li);
       }
 
-      res.status(201).json({ ...createdOrder, lineItems: createdLineItems });
+      res.status(201).json({ ...createdOrder, lineItems: createdLineItems, seriesSync });
     } catch (error) {
       console.error("Failed to create sales order:", error);
+      if (error instanceof SoSeriesError) {
+        return res.status(error.status).json({ message: error.message });
+      }
       res.status(500).json({ message: "Failed to create sales order" });
     }
   });
@@ -5298,18 +5326,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const { order, lineItems = [] } = req.body;
       if (!order) return res.status(400).json({ message: "order object is required" });
+      const suppliedNumber = incomingSoNumber(order);
+      const purchaseOrder = incomingPurchaseOrder(order);
 
       // Upsert by externalId if provided
       if (order.externalId) {
         const existing = await storage.getSalesOrderByExternalId(order.externalId, auth.userId);
-        if (existing && existing.status !== "converted") {
+        if (existing) {
+          if (suppliedNumber && suppliedNumber !== incomingSoNumber({ orderNumber: existing.orderNumber })) {
+            return res.status(409).json({ message: "Existing sales orders cannot be renumbered. Send the original SO number." });
+          }
+          if (existing.status === "converted") {
+            const items = await storage.getSalesOrderLineItems(existing.id);
+            return res.json({ success: true, action: "unchanged", data: { ...existing, lineItems: items } });
+          }
           // Update existing
           const updated = await storage.updateSalesOrder(existing.id, {
-            orderNumber: order.orderNumber || existing.orderNumber,
             customerName: order.customerName || existing.customerName,
             notes: order.notes || existing.notes,
             orderDate: order.orderDate || existing.orderDate,
-            salesOrder: order.salesOrder || existing.salesOrder,
+            salesOrder: purchaseOrder ?? existing.salesOrder,
             subtotal: order.subtotal || existing.subtotal,
             freight: order.freight || existing.freight,
             discount: order.discount || existing.discount,
@@ -5352,9 +5388,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      // Run order number lookup in parallel with customer lookup already done
-      const orderNumber = order.orderNumber || await storage.getNextSalesOrderNumber(auth.userId);
-      const createdOrder = await storage.createSalesOrder({
+      const { order: createdOrder, seriesSync } = await soSeries.create((orderNumber) => storage.createSalesOrder({
         orderNumber,
         customerId,
         customerName: order.customerName || null,
@@ -5363,14 +5397,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         externalId: order.externalId || null,
         notes: order.notes || null,
         orderDate: order.orderDate || null,
-        salesOrder: order.salesOrder || null,
+        salesOrder: purchaseOrder || null,
         subtotal: order.subtotal || "0",
         freight: order.freight || "0",
         discount: order.discount || "0",
         total: order.total || "0",
         convertedInvoiceId: null,
         userId: auth.userId,
-      });
+      }), suppliedNumber);
 
       // Insert all line items in parallel instead of one by one
       const createdItems = await Promise.all(
@@ -5390,9 +5424,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }))
       );
 
-      res.status(201).json({ success: true, action: "created", data: { ...createdOrder, lineItems: createdItems } });
+      res.status(201).json({ success: true, action: "created", data: { ...createdOrder, lineItems: createdItems }, seriesSync });
     } catch (error) {
       console.error("External SO create error:", error);
+      if (error instanceof SoSeriesError) {
+        return res.status(error.status).json({ message: error.message });
+      }
       res.status(500).json({ message: "Failed to create sales order" });
     }
   });
@@ -5408,10 +5445,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (existing.status === "converted") return res.status(400).json({ message: "Cannot update a converted sales order" });
 
       const { order, lineItems } = req.body;
+      const suppliedNumber = incomingSoNumber(order || {});
+      const purchaseOrder = incomingPurchaseOrder(order || {});
+      if (suppliedNumber && suppliedNumber !== incomingSoNumber({ orderNumber: existing.orderNumber })) {
+        return res.status(409).json({ message: "Existing sales orders cannot be renumbered. Send the original SO number." });
+      }
       const updated = await storage.updateSalesOrder(existing.id, {
         customerName: order?.customerName ?? existing.customerName,
         notes: order?.notes ?? existing.notes,
-        salesOrder: order?.salesOrder ?? existing.salesOrder,
+        salesOrder: purchaseOrder ?? existing.salesOrder,
         subtotal: order?.subtotal ?? existing.subtotal,
         freight: order?.freight ?? existing.freight,
         discount: order?.discount ?? existing.discount,
@@ -5442,6 +5484,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updatedItems = await storage.getSalesOrderLineItems(existing.id);
       res.json({ success: true, data: { ...updated, lineItems: updatedItems } });
     } catch (error) {
+      if (error instanceof SoSeriesError) {
+        return res.status(error.status).json({ message: error.message });
+      }
       res.status(500).json({ message: "Failed to update sales order" });
     }
   });

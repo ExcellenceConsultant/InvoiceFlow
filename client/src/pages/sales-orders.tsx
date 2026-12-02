@@ -68,6 +68,15 @@ type SOStatus = "pending" | "confirmed" | "converted" | "cancelled";
 const OVERDUE_CREDIT_HOLD_MESSAGE =
   "This customer has outstanding payments overdue by 90+ days. You cannot create new Invoice or Sales Order.";
 
+function requestErrorMessage(error: unknown): string {
+  if (!(error instanceof Error)) return "Please try again.";
+  try {
+    return JSON.parse(error.message.replace(/^\d+:\s*/, "")).message || error.message;
+  } catch {
+    return error.message;
+  }
+}
+
 interface LineItem {
   id?: string;
   productId?: string | null;
@@ -142,6 +151,9 @@ export default function SalesOrders() {
   const [deleteTarget, setDeleteTarget] = useState<SalesOrder | null>(null);
   const [convertTarget, setConvertTarget] = useState<SalesOrder | null>(null);
   const [editLoading, setEditLoading] = useState(false);
+  const [seriesSyncWarning, setSeriesSyncWarning] = useState<{
+    id: string; message: string;
+  } | null>(null);
 
   const canCreate = user?.role !== "viewer";
   const canEdit = !!user;
@@ -199,14 +211,37 @@ export default function SalesOrders() {
   });
 
   const createMutation = useMutation({
-    mutationFn: (data: any) => apiRequest("POST", "/api/sales-orders", data),
-    onSuccess: () => {
+    mutationFn: async (data: any) => {
+      const response = await apiRequest("POST", "/api/sales-orders", data);
+      return response.json();
+    },
+    onSuccess: (created: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/sales-orders"] });
       setCreateOpen(false);
       resetForm();
-      toast({ title: "Sales order created" });
+      if (created.seriesSync?.success === false) {
+        setSeriesSyncWarning({ id: created.id, message: created.seriesSync.message });
+      }
+      toast({ title: `Sales order ${created.orderNumber} created` });
     },
-    onError: () => toast({ title: "Failed to create sales order", variant: "destructive" }),
+    onError: (error) => toast({
+      title: "Failed to create sales order",
+      description: requestErrorMessage(error),
+      variant: "destructive",
+    }),
+  });
+
+  const syncSeriesMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("POST", `/api/sales-orders/${id}/sync-series`, {}),
+    onSuccess: () => {
+      setSeriesSyncWarning(null);
+      toast({ title: "Shared SO series synchronized" });
+    },
+    onError: (error) => toast({
+      title: "Order is saved; series sync needs a retry",
+      description: requestErrorMessage(error),
+      variant: "destructive",
+    }),
   });
 
   const updateMutation = useMutation({
@@ -405,6 +440,18 @@ export default function SalesOrders() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      {seriesSyncWarning && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-amber-900">
+          <p className="text-sm">{seriesSyncWarning.message}</p>
+          <Button
+            variant="outline"
+            disabled={syncSeriesMutation.isPending}
+            onClick={() => syncSeriesMutation.mutate(seriesSyncWarning.id)}
+          >
+            {syncSeriesMutation.isPending ? "Syncing..." : "Retry series sync"}
+          </Button>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
@@ -652,6 +699,11 @@ export default function SalesOrders() {
             <DialogTitle>
               {editOrder ? `Edit Sales Order ${editOrder.orderNumber}` : "New Sales Order"}
             </DialogTitle>
+            {!editOrder && (
+              <DialogDescription>
+                The SO number is assigned automatically from the shared series when you create the order. Customer PO is a separate reference.
+              </DialogDescription>
+            )}
           </DialogHeader>
 
           <div className="space-y-4">

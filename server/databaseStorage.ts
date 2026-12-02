@@ -896,6 +896,11 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(salesOrders.createdAt));
   }
 
+  async getSalesOrderNumbers(): Promise<string[]> {
+    const rows = await db.select({ orderNumber: salesOrders.orderNumber }).from(salesOrders);
+    return rows.map((row) => row.orderNumber);
+  }
+
   async getSalesOrder(id: string): Promise<SalesOrder | undefined> {
     const [order] = await db.select().from(salesOrders).where(eq(salesOrders.id, id));
     return order;

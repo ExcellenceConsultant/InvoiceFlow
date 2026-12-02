@@ -1,1 +1,2 @@
 - [Price authority](price-authority.md) — Only Super Admin may change inventory prices or override invoice rates; preserve historical rates on unrelated edits.
+- [Shared SO series](so-series.md) — Incoming API salesOrder is the displayed SO number, not the customer PO; the third-party backend has already allocated it.
