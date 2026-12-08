@@ -8,7 +8,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { DEFAULT_USER_ID } from "@/lib/constants";
 import SchemeModal from "@/components/scheme-modal";
 import { usePermissions } from "@/hooks/usePermissions";
 
@@ -22,22 +21,17 @@ export default function Schemes() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const { data: schemes, isLoading: schemesLoading } = useQuery({
+  const {
+    data: schemes,
+    isLoading: schemesLoading,
+    isError: schemesError,
+    refetch: refetchSchemes,
+  } = useQuery<any[]>({
     queryKey: ["/api/schemes"],
-    queryFn: async () => {
-      const response = await fetch(`/api/schemes?userId=${DEFAULT_USER_ID}`);
-      if (!response.ok) throw new Error("Failed to fetch schemes");
-      return response.json();
-    },
   });
 
-  const { data: products } = useQuery({
+  const { data: products, isLoading: productsLoading, isError: productsError } = useQuery<any[]>({
     queryKey: ["/api/products"],
-    queryFn: async () => {
-      const response = await fetch(`/api/products?userId=${DEFAULT_USER_ID}`);
-      if (!response.ok) throw new Error("Failed to fetch products");
-      return response.json();
-    },
   });
 
   const toggleSchemeMutation = useMutation({
@@ -114,6 +108,7 @@ export default function Schemes() {
   const totalSchemes = schemes?.length || 0;
   const activeSchemes = schemes?.filter((s: any) => s.isActive).length || 0;
   const inactiveSchemes = totalSchemes - activeSchemes;
+  const showSchemeCounts = !schemesLoading && !schemesError;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -158,7 +153,7 @@ export default function Schemes() {
               <div>
                 <p className="text-muted-foreground text-sm font-medium">Total Schemes</p>
                 <p className="text-2xl font-bold text-foreground" data-testid="total-schemes-value">
-                  {totalSchemes}
+                  {showSchemeCounts ? totalSchemes : "—"}
                 </p>
               </div>
               <div className="w-12 h-12 bg-primary/10 rounded-lg flex items-center justify-center">
@@ -177,7 +172,7 @@ export default function Schemes() {
               <div>
                 <p className="text-muted-foreground text-sm font-medium">Active Schemes</p>
                 <p className="text-2xl font-bold text-foreground" data-testid="active-schemes-value">
-                  {activeSchemes}
+                  {showSchemeCounts ? activeSchemes : "—"}
                 </p>
               </div>
               <div className="w-12 h-12 bg-accent/10 rounded-lg flex items-center justify-center">
@@ -196,7 +191,7 @@ export default function Schemes() {
               <div>
                 <p className="text-muted-foreground text-sm font-medium">Inactive Schemes</p>
                 <p className="text-2xl font-bold text-foreground" data-testid="inactive-schemes-value">
-                  {inactiveSchemes}
+                  {showSchemeCounts ? inactiveSchemes : "—"}
                 </p>
               </div>
               <div className="w-12 h-12 bg-muted/50 rounded-lg flex items-center justify-center">
@@ -243,7 +238,7 @@ export default function Schemes() {
             <div className="w-full md:w-48">
               <Select value={productFilter} onValueChange={setProductFilter}>
                 <SelectTrigger data-testid="select-product-filter">
-                  <SelectValue placeholder="Filter by product" />
+                  <SelectValue placeholder={productsLoading ? "Loading products..." : "Filter by product"} />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Products</SelectItem>
@@ -254,6 +249,9 @@ export default function Schemes() {
                   ))}
                 </SelectContent>
               </Select>
+              {productsError && (
+                <p className="mt-1 text-xs text-destructive">Products could not be loaded.</p>
+              )}
             </div>
           </div>
         </CardContent>
@@ -273,6 +271,16 @@ export default function Schemes() {
               {[1, 2, 3, 4, 5].map((i) => (
                 <div key={i} className="h-24 bg-muted/30 rounded-lg animate-pulse" data-testid={`scheme-skeleton-${i}`} />
               ))}
+            </div>
+          ) : schemesError && !schemes ? (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-center">
+              <h3 className="font-medium text-foreground">Schemes could not be loaded</h3>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Check your connection and try again. Your schemes have not been changed.
+              </p>
+              <Button className="mt-4" variant="outline" onClick={() => refetchSchemes()}>
+                Retry
+              </Button>
             </div>
           ) : filteredSchemes.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

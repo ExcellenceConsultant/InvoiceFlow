@@ -1055,8 +1055,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/schemes", isAuthenticated, async (req, res) => {
     try {
       const user = (req as any).user;
-      const schemes = await storage.getProductSchemes(user.userId);
-      const usageCounts = await storage.getSchemeUsageCounts(user.userId);
+      const [schemes, usageCounts] = await Promise.all([
+        storage.getProductSchemes(user.userId),
+        storage.getSchemeUsageCounts(user.userId),
+      ]);
 
       const schemesWithCounts = schemes.map((scheme) => ({
         ...scheme,

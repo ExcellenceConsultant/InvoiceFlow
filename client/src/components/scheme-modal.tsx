@@ -24,7 +24,6 @@ import {
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { DEFAULT_USER_ID } from "@/lib/constants";
 import { Badge } from "@/components/ui/badge";
 
 const schemeSchema = z.object({
@@ -59,13 +58,8 @@ export default function SchemeModal({ onClose, onSuccess, scheme }: Props) {
     },
   });
 
-  const { data: products } = useQuery({
+  const { data: products, isLoading: productsLoading, isError: productsError } = useQuery<any[]>({
     queryKey: ["/api/products"],
-    queryFn: async () => {
-      const response = await fetch(`/api/products?userId=${DEFAULT_USER_ID}`);
-      if (!response.ok) throw new Error("Failed to fetch products");
-      return response.json();
-    },
   });
 
   const createSchemeMutation = useMutation({
@@ -235,7 +229,7 @@ export default function SchemeModal({ onClose, onSuccess, scheme }: Props) {
                     onValueChange={setSelectedProductId}
                   >
                     <SelectTrigger className="flex-1" data-testid="select-product">
-                      <SelectValue placeholder="Select a product" />
+                      <SelectValue placeholder={productsLoading ? "Loading products..." : "Select a product"} />
                     </SelectTrigger>
                     <SelectContent>
                       <div className="px-2 pb-2">
@@ -263,6 +257,11 @@ export default function SchemeModal({ onClose, onSuccess, scheme }: Props) {
                             {product.name}
                           </SelectItem>
                         ))}
+                      {productsError && (
+                        <div className="px-2 py-2 text-sm text-destructive">
+                          Products could not be loaded. Close and reopen the form to retry.
+                        </div>
+                      )}
                     </SelectContent>
                   </Select>
                   <Button
