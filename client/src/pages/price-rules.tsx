@@ -87,8 +87,13 @@ export default function PriceRules() {
   }, [products]);
 
   const filteredProducts = useMemo(() => {
-    if (selectedInventoryCategories.length === 0) return products;
-    return products.filter((p) => p.category && selectedInventoryCategories.includes(p.category));
+    const list =
+      selectedInventoryCategories.length === 0
+        ? [...products]
+        : products.filter((p) => p.category && selectedInventoryCategories.includes(p.category));
+    return list.sort((a, b) =>
+      (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" })
+    );
   }, [products, selectedInventoryCategories]);
 
   const toggleInventoryCategory = (cat: string) => {
