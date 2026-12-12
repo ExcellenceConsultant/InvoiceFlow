@@ -50,6 +50,7 @@ import {
   CheckCircle,
   Check,
   ChevronsUpDown,
+  Gift,
 } from "lucide-react";
 import {
   Command,
@@ -90,6 +91,8 @@ interface LineItem {
   category?: string | null;
   netWeightKgs?: string | null;
   grossWeightKgs?: string | null;
+  isFreeFromScheme?: boolean | null;
+  schemeId?: string | null;
 }
 
 interface SalesOrder {
@@ -173,6 +176,10 @@ export default function SalesOrders() {
   const [formFreight, setFormFreight] = useState("0");
   const [formDiscount, setFormDiscount] = useState("0");
   const [formLineItems, setFormLineItems] = useState<LineItem[]>([emptyLineItem()]);
+  const [manualFreeItems, setManualFreeItems] = useState<LineItem[]>([]);
+  const [schemePendingSelections, setSchemePendingSelections] = useState<{
+    [schemeId: string]: { productId: string; quantity: number };
+  }>({});
   const [lineItemCategoryFilter, setLineItemCategoryFilter] = useState("__all__");
 
   const { data: orders = [], isLoading, refetch } = useQuery<SalesOrder[]>({
@@ -185,6 +192,10 @@ export default function SalesOrders() {
 
   const { data: products = [] } = useQuery<Product[]>({
     queryKey: ["/api/products"],
+  });
+
+  const { data: schemes = [] } = useQuery<any[]>({
+    queryKey: ["/api/schemes"],
   });
 
   const { data: customerEligibility, isLoading: eligibilityLoading } = useQuery<{
@@ -295,6 +306,8 @@ export default function SalesOrders() {
     setFormFreight("0");
     setFormDiscount("0");
     setFormLineItems([emptyLineItem()]);
+    setManualFreeItems([]);
+    setSchemePendingSelections({});
     setLineItemCategoryFilter("__all__");
   }
 
@@ -319,23 +332,31 @@ export default function SalesOrders() {
       setFormDate(fullOrder.orderDate ? fullOrder.orderDate.split("T")[0] : new Date().toISOString().split("T")[0]);
       setFormFreight(fullOrder.freight || "0");
       setFormDiscount(fullOrder.discount || "0");
-      setFormLineItems(
-        (fullOrder.lineItems || []).length > 0
-          ? fullOrder.lineItems!.map((li) => {
-              if (li.productId && (!li.netWeightKgs || parseFloat(li.netWeightKgs) === 0) && (!li.grossWeightKgs || parseFloat(li.grossWeightKgs) === 0)) {
-                const product = products.find((p) => p.id === li.productId);
-                if (product) {
-                  return {
-                    ...li,
-                    netWeightKgs: product.netWeight || li.netWeightKgs,
-                    grossWeightKgs: product.grossWeight || li.grossWeightKgs,
-                  };
-                }
-              }
-              return { ...li };
-            })
-          : [emptyLineItem()]
-      );
+      const hydratedItems = (fullOrder.lineItems || []).map((li) => {
+        if (li.productId && (!li.netWeightKgs || parseFloat(li.netWeightKgs) === 0) && (!li.grossWeightKgs || parseFloat(li.grossWeightKgs) === 0)) {
+          const product = products.find((p) => p.id === li.productId);
+          if (product) {
+            return {
+              ...li,
+              netWeightKgs: product.netWeight || li.netWeightKgs,
+              grossWeightKgs: product.grossWeight || li.grossWeightKgs,
+            };
+          }
+        }
+        return { ...li };
+      });
+      const regularItems = hydratedItems.filter((li) => !li.isFreeFromScheme);
+      const savedFreeItems = hydratedItems.filter((li) => li.isFreeFromScheme);
+      // Product-specific active schemes auto-compute from regularItems; keep all other free items in manualFreeItems
+      const manualSaved = savedFreeItems.filter((li) => {
+        const matchedAuto = schemes.find(
+          (s: any) => s.id === li.schemeId && s.productId && s.isActive && s.productId === li.productId
+        );
+        return !matchedAuto;
+      });
+      setFormLineItems(regularItems.length > 0 ? regularItems : [emptyLineItem()]);
+      setManualFreeItems(manualSaved);
+      setSchemePendingSelections({});
       setEditOrder(fullOrder);
     } catch {
       toast({ title: "Failed to load sales order details", variant: "destructive" });
@@ -397,6 +418,106 @@ export default function SalesOrders() {
     });
   }
 
+  function getAutoProductSchemeItem(item: LineItem): LineItem | null {
+    if (!item.productId || !schemes.length) return null;
+    const qty = Number(item.quantity) || 0;
+    const applicableScheme = schemes.find(
+      (s: any) => s.productId === item.productId && s.isActive && qty >= s.buyQuantity
+    );
+    if (!applicableScheme) return null;
+    const freeQty = Math.floor(qty / applicableScheme.buyQuantity) * applicableScheme.freeQuantity;
+    if (freeQty <= 0) return null;
+    const product = products.find((p) => p.id === item.productId);
+    return {
+      productId: item.productId,
+      description: `${item.description || product?.name || "Item"} & ${applicableScheme.name}`,
+      quantity: freeQty,
+      unitPrice: "0",
+      lineTotal: "0",
+      productCode: item.productCode || product?.itemCode || null,
+      cartoonBarcode: item.cartoonBarcode || product?.cartoonBarcode || null,
+      packingSize: item.packingSize || product?.packingSize || null,
+      category: item.category || product?.category || null,
+      netWeightKgs: item.netWeightKgs || product?.netWeight || null,
+      grossWeightKgs: item.grossWeightKgs || product?.grossWeight || null,
+      isFreeFromScheme: true,
+      schemeId: applicableScheme.id,
+    };
+  }
+
+  function calculateTotalPaidQuantity(): number {
+    return formLineItems.reduce((sum, li) => {
+      if (li.productId) {
+        return sum + (Number(li.quantity) || 0);
+      }
+      return sum;
+    }, 0);
+  }
+
+  function getUsedFreeQuantity(schemeId: string): number {
+    return manualFreeItems
+      .filter((item) => item.schemeId === schemeId)
+      .reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  }
+
+  function addManualFreeItem(productId: string, schemeId: string, quantity: number) {
+    const product = products.find((p) => p.id === productId);
+    if (!product) return;
+    const newFreeItem: LineItem = {
+      productId: product.id,
+      description: product.name,
+      quantity,
+      unitPrice: "0",
+      lineTotal: "0",
+      productCode: product.itemCode || null,
+      cartoonBarcode: product.cartoonBarcode || null,
+      packingSize: product.packingSize || null,
+      category: product.category || null,
+      netWeightKgs: product.netWeight || null,
+      grossWeightKgs: product.grossWeight || null,
+      isFreeFromScheme: true,
+      schemeId,
+    };
+    setManualFreeItems((prev) => [...prev, newFreeItem]);
+    setSchemePendingSelections((prev) => {
+      const updated = { ...prev };
+      delete updated[schemeId];
+      return updated;
+    });
+  }
+
+  function removeManualFreeItem(index: number) {
+    setManualFreeItems((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  const activeQuantitySchemes = schemes.filter((s: any) => s.isActive && !s.productId);
+  const totalPaidQuantity = calculateTotalPaidQuantity();
+  const hasExcessFreeItems = activeQuantitySchemes.some((scheme: any) => {
+    const earned = Math.floor(totalPaidQuantity / scheme.buyQuantity) * scheme.freeQuantity;
+    return getUsedFreeQuantity(scheme.id) > earned;
+  });
+
+  function getAllEffectiveLineItems(): LineItem[] {
+    const combined: LineItem[] = [];
+    for (const li of formLineItems) {
+      if (!li.description.trim()) continue;
+      combined.push({ ...li, isFreeFromScheme: false, schemeId: null });
+      const autoFree = getAutoProductSchemeItem(li);
+      if (autoFree) combined.push(autoFree);
+    }
+    for (const freeItem of manualFreeItems) {
+      if (!freeItem.description.trim()) continue;
+      combined.push({
+        ...freeItem,
+        unitPrice: "0",
+        lineTotal: "0",
+        isFreeFromScheme: true,
+        schemeId: freeItem.schemeId || null,
+      });
+    }
+    return combined;
+  }
+
   function buildPayload() {
     const { subtotal, total } = calcTotals();
     const customerId = formCustomerId || null;
@@ -415,7 +536,7 @@ export default function SalesOrders() {
         subtotal,
         total,
       },
-      lineItems: formLineItems.filter((li) => li.description.trim()),
+      lineItems: getAllEffectiveLineItems(),
     };
   }
 
@@ -984,6 +1105,24 @@ export default function SalesOrders() {
                         <div className="text-xs text-blue-700 dark:text-blue-300">{schemeDesc}</div>
                       </div>
                     )}
+                    {(() => {
+                      const autoFree = getAutoProductSchemeItem(item);
+                      if (!autoFree) return null;
+                      return (
+                        <div className="flex items-center justify-between px-3 py-2 bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800 rounded-md">
+                          <div className="flex items-center gap-2 text-xs text-green-800 dark:text-green-300">
+                            <Gift className="h-3.5 w-3.5 text-green-600" />
+                            <span className="font-medium">{autoFree.description}</span>
+                            <Badge variant="secondary" className="text-[10px] bg-green-100 text-green-800">
+                              FREE
+                            </Badge>
+                          </div>
+                          <span className="text-xs font-semibold text-green-700 dark:text-green-300">
+                            Qty: {autoFree.quantity} ($0.00)
+                          </span>
+                        </div>
+                      );
+                    })()}
                     </div>
                   );
                 })}
@@ -999,6 +1138,188 @@ export default function SalesOrders() {
                 <Plus className="h-3.5 w-3.5 mr-1" />
                 Add Item
               </Button>
+
+              {/* Quantity-Based Promotional Schemes */}
+              {activeQuantitySchemes.length > 0 && (
+                <div className="bg-primary/10 border border-primary/20 rounded-lg p-4 mt-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Gift className="text-primary h-5 w-5" />
+                    <h3 className="text-sm font-semibold text-primary">
+                      Quantity-Based Promotional Schemes
+                    </h3>
+                  </div>
+                  <div className="mb-3 text-xs">
+                    <span className="font-medium text-foreground">Total Quantity: </span>
+                    <span className="text-sm font-bold text-primary">{totalPaidQuantity}</span>
+                  </div>
+
+                  {activeQuantitySchemes.map((scheme: any) => {
+                    const timesTriggered = Math.floor(totalPaidQuantity / scheme.buyQuantity);
+                    const freeQuantityEarned = timesTriggered * scheme.freeQuantity;
+                    const isTriggered = timesTriggered > 0;
+                    const usedQty = getUsedFreeQuantity(scheme.id);
+                    const remaining = freeQuantityEarned - usedQty;
+                    const schemeManualItems = manualFreeItems
+                      .map((item, index) => ({ item, index }))
+                      .filter(({ item }) => item.schemeId === scheme.id);
+                    const eligibleProducts = products
+                      .filter((p) => {
+                        if (scheme.productIds && scheme.productIds.length > 0) {
+                          return scheme.productIds.includes(p.id);
+                        }
+                        return true;
+                      })
+                      .slice()
+                      .sort((a, b) =>
+                        (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" })
+                      );
+
+                    return (
+                      <div
+                        key={scheme.id}
+                        className="border border-border rounded-lg p-3 mb-3 last:mb-0 bg-background"
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <div>
+                            <div className="text-sm font-semibold text-foreground">{scheme.name}</div>
+                            <div className="text-xs text-muted-foreground">
+                              Buy {scheme.buyQuantity} Get {scheme.freeQuantity} Free
+                            </div>
+                          </div>
+                          {isTriggered && (
+                            <div className="text-xs font-bold text-accent">
+                              {freeQuantityEarned} Free Items Available
+                            </div>
+                          )}
+                        </div>
+
+                        {isTriggered && (
+                          <div className="mt-2 space-y-2">
+                            <div className="text-xs text-muted-foreground">
+                              Available: {Math.max(0, remaining)} of {freeQuantityEarned} free items
+                            </div>
+
+                            {remaining > 0 && (
+                              <div className="grid grid-cols-12 gap-2">
+                                <div className="col-span-6">
+                                  <Select
+                                    value={schemePendingSelections[scheme.id]?.productId || ""}
+                                    onValueChange={(productId) => {
+                                      setSchemePendingSelections((prev) => ({
+                                        ...prev,
+                                        [scheme.id]: {
+                                          productId,
+                                          quantity: prev[scheme.id]?.quantity || 1,
+                                        },
+                                      }));
+                                    }}
+                                  >
+                                    <SelectTrigger className="h-8 text-xs">
+                                      <SelectValue placeholder="Select Product" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {eligibleProducts.map((p) => (
+                                        <SelectItem key={p.id} value={p.id}>
+                                          {p.name}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                                <div className="col-span-3">
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    max={remaining}
+                                    value={schemePendingSelections[scheme.id]?.quantity || 1}
+                                    onChange={(e) => {
+                                      const quantity = parseInt(e.target.value) || 1;
+                                      setSchemePendingSelections((prev) => ({
+                                        ...prev,
+                                        [scheme.id]: {
+                                          productId: prev[scheme.id]?.productId || "",
+                                          quantity,
+                                        },
+                                      }));
+                                    }}
+                                    placeholder="Qty"
+                                    className="h-8 text-xs"
+                                  />
+                                </div>
+                                <div className="col-span-3">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-8 w-full text-xs"
+                                    onClick={() => {
+                                      const pending = schemePendingSelections[scheme.id];
+                                      if (pending?.productId && pending?.quantity > 0) {
+                                        if (pending.quantity <= remaining) {
+                                          addManualFreeItem(pending.productId, scheme.id, pending.quantity);
+                                        } else {
+                                          toast({
+                                            title: "Invalid Quantity",
+                                            description: `Only ${remaining} items remaining`,
+                                            variant: "destructive",
+                                          });
+                                        }
+                                      }
+                                    }}
+                                  >
+                                    <Plus className="h-3.5 w-3.5 mr-1" />
+                                    Add
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {!isTriggered && (
+                          <div className="text-xs text-muted-foreground mt-1">
+                            Add {scheme.buyQuantity - (totalPaidQuantity % scheme.buyQuantity)} more items to trigger this scheme
+                          </div>
+                        )}
+
+                        {remaining < 0 && (
+                          <p className="text-xs font-medium text-destructive mt-2">
+                            Selected free items ({usedQty}) exceed earned free items ({freeQuantityEarned}). Please remove excess items.
+                          </p>
+                        )}
+
+                        {schemeManualItems.length > 0 && (
+                          <div className="space-y-1 mt-2">
+                            <div className="text-xs font-medium text-foreground">
+                              Selected Free Items:
+                            </div>
+                            {schemeManualItems.map(({ item: freeItem, index }) => (
+                              <div
+                                key={index}
+                                className="flex items-center justify-between bg-accent/10 rounded px-2 py-1.5"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <Gift className="text-accent h-3.5 w-3.5" />
+                                  <span className="text-xs font-medium">{freeItem.description}</span>
+                                  <span className="text-xs text-muted-foreground">x{freeItem.quantity}</span>
+                                </div>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => removeManualFreeItem(index)}
+                                  className="h-5 px-1 text-destructive hover:text-destructive"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <Separator />
@@ -1031,24 +1352,32 @@ export default function SalesOrders() {
               </div>
             </div>
             <div className="grid grid-cols-3 gap-4 mt-3">
-              <div className="space-y-1.5">
-                <Label>Total Qty</Label>
-                <div className="h-10 flex items-center px-3 bg-muted rounded-md font-semibold">
-                  {formLineItems.reduce((sum, li) => sum + (Number(li.quantity) || 0), 0)}
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Net Weight LBS</Label>
-                <div className="h-10 flex items-center px-3 bg-muted rounded-md font-semibold">
-                  {formLineItems.reduce((sum, li) => sum + (parseFloat(li.netWeightKgs || "0")) * (Number(li.quantity) || 0), 0).toFixed(0)} LBS
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Gross Weight LBS</Label>
-                <div className="h-10 flex items-center px-3 bg-muted rounded-md font-semibold">
-                  {formLineItems.reduce((sum, li) => sum + (parseFloat(li.grossWeightKgs || "0")) * (Number(li.quantity) || 0), 0).toFixed(0)} LBS
-                </div>
-              </div>
+              {(() => {
+                const effectiveItems = getAllEffectiveLineItems();
+                const allItemsForDisplay = effectiveItems.length > 0 ? effectiveItems : formLineItems;
+                return (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label>Total Qty</Label>
+                      <div className="h-10 flex items-center px-3 bg-muted rounded-md font-semibold">
+                        {allItemsForDisplay.reduce((sum, li) => sum + (Number(li.quantity) || 0), 0)}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Net Weight LBS</Label>
+                      <div className="h-10 flex items-center px-3 bg-muted rounded-md font-semibold">
+                        {allItemsForDisplay.reduce((sum, li) => sum + (parseFloat(li.netWeightKgs || "0")) * (Number(li.quantity) || 0), 0).toFixed(0)} LBS
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Gross Weight LBS</Label>
+                      <div className="h-10 flex items-center px-3 bg-muted rounded-md font-semibold">
+                        {allItemsForDisplay.reduce((sum, li) => sum + (parseFloat(li.grossWeightKgs || "0")) * (Number(li.quantity) || 0), 0).toFixed(0)} LBS
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
 
@@ -1067,6 +1396,7 @@ export default function SalesOrders() {
               disabled={
                 createMutation.isPending ||
                 updateMutation.isPending ||
+                hasExcessFreeItems ||
                 (!editOrder && (eligibilityLoading || isCustomerCreditBlocked))
               }
               onClick={() => {
@@ -1203,13 +1533,22 @@ function OrderDetail({ order, customers, products }: { order: SalesOrder; custom
                   return (
                     <Fragment key={i}>
                       <tr className="border-t">
-                        <td className="px-3 py-2">{li.description}</td>
+                        <td className="px-3 py-2">
+                          <span className="inline-flex items-center gap-1.5">
+                            {li.description}
+                            {li.isFreeFromScheme && (
+                              <Badge variant="secondary" className="text-[10px] bg-green-100 text-green-800">
+                                FREE
+                              </Badge>
+                            )}
+                          </span>
+                        </td>
                         <td className="px-3 py-2 font-mono text-muted-foreground">{li.productCode || "—"}</td>
                         <td className="px-3 py-2 text-right">{li.quantity}</td>
                         <td className="px-3 py-2 text-right">${parseFloat(li.unitPrice || "0").toFixed(2)}</td>
                         <td className="px-3 py-2 text-right font-medium">${parseFloat(li.lineTotal || "0").toFixed(2)}</td>
                       </tr>
-                      {sd && (
+                      {sd && !li.isFreeFromScheme && (
                         <tr>
                           <td colSpan={5} className="px-3 py-1 text-xs italic text-muted-foreground">
                             {sd}

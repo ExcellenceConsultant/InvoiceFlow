@@ -4979,19 +4979,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const createdLineItems = [];
       for (const item of lineItems) {
+        const isFreeFromScheme = Boolean(item.isFreeFromScheme);
         const li = await storage.createSalesOrderLineItem({
           salesOrderId: createdOrder.id,
           productId: item.productId || null,
           description: item.description,
           quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          lineTotal: item.lineTotal,
+          unitPrice: isFreeFromScheme ? "0" : item.unitPrice,
+          lineTotal: isFreeFromScheme ? "0" : item.lineTotal,
           productCode: item.productCode || null,
           cartoonBarcode: item.cartoonBarcode || null,
           packingSize: item.packingSize || null,
           category: item.category || null,
           netWeightKgs: item.netWeightKgs || null,
           grossWeightKgs: item.grossWeightKgs || null,
+          isFreeFromScheme,
+          schemeId: item.schemeId || null,
         });
         createdLineItems.push(li);
       }
@@ -5030,19 +5033,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (lineItems) {
         await storage.deleteSalesOrderLineItems(req.params.id);
         for (const item of lineItems) {
+          const isFreeFromScheme = Boolean(item.isFreeFromScheme);
           await storage.createSalesOrderLineItem({
             salesOrderId: req.params.id,
             productId: item.productId || null,
             description: item.description,
             quantity: item.quantity,
-            unitPrice: item.unitPrice,
-            lineTotal: item.lineTotal,
+            unitPrice: isFreeFromScheme ? "0" : item.unitPrice,
+            lineTotal: isFreeFromScheme ? "0" : item.lineTotal,
             productCode: item.productCode || null,
             cartoonBarcode: item.cartoonBarcode || null,
             packingSize: item.packingSize || null,
             category: item.category || null,
             netWeightKgs: item.netWeightKgs || null,
             grossWeightKgs: item.grossWeightKgs || null,
+            isFreeFromScheme,
+            schemeId: item.schemeId || null,
           });
         }
       }
@@ -5156,8 +5162,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // MARGIN SNAPSHOT: Resolve margin using same 3-priority logic as standard invoice creation
         // Priority: 1) Category+Product margin  2) Category global margin  3) Inventory product margin
         const unitPriceNum = parseFloat(String(item.unitPrice)) || 0;
+        const isFreeFromScheme = Boolean(item.isFreeFromScheme);
         let soSnapshotMargin = "0";
-        if (unitPriceNum > 0 && item.productId) {
+        if (!isFreeFromScheme && unitPriceNum > 0 && item.productId) {
           let marginResolved = false;
           if (soCustomerCategory && soCategoryMarginsList.length > 0) {
             const productCategoryMargin = soCategoryMarginsList.find(
@@ -5189,23 +5196,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
           variantId: null,
           description: item.description,
           quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          lineTotal: item.lineTotal,
+          unitPrice: isFreeFromScheme ? "0" : item.unitPrice,
+          lineTotal: isFreeFromScheme ? "0" : item.lineTotal,
           productCode: item.productCode || null,
           cartoonBarcode: item.cartoonBarcode || null,
           packingSize: item.packingSize || null,
           grossWeightKgs: grossWt,
           netWeightKgs: netWt,
           category: item.category || null,
-          isFreeFromScheme: false,
+          isFreeFromScheme,
           isSchemeDescription: false,
-          schemeId: null,
+          schemeId: item.schemeId || null,
           marginPerCarton: soSnapshotMargin,
           marginUpdatedBy: null,
           marginUpdatedAt: null,
         });
 
-        if (productSchemeDescription) {
+        if (productSchemeDescription && !isFreeFromScheme) {
           await storage.createInvoiceLineItem({
             invoiceId: invoice.id,
             productId: item.productId || null,
@@ -5361,14 +5368,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
               productId: await resolveExternalProductId(item),
               description: item.description || item.name || "Item",
               quantity: item.quantity || 1,
-              unitPrice: item.unitPrice || item.price || "0",
-              lineTotal: item.lineTotal || String((item.quantity || 1) * parseFloat(item.unitPrice || item.price || "0")),
+              unitPrice: item.isFreeFromScheme ? "0" : (item.unitPrice || item.price || "0"),
+              lineTotal: item.isFreeFromScheme ? "0" : (item.lineTotal || String((item.quantity || 1) * parseFloat(item.unitPrice || item.price || "0"))),
               productCode: item.productCode || item.sku || null,
               cartoonBarcode: item.cartoonBarcode || null,
               packingSize: item.packingSize || null,
               category: item.category || null,
               netWeightKgs: item.netWeightKgs || null,
               grossWeightKgs: item.grossWeightKgs || null,
+              isFreeFromScheme: Boolean(item.isFreeFromScheme),
+              schemeId: item.schemeId || null,
             })));
           }
           const updatedItems = await storage.getSalesOrderLineItems(existing.id);
@@ -5415,14 +5424,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
           productId: await resolveExternalProductId(item),
           description: item.description || item.name || "Item",
           quantity: item.quantity || 1,
-          unitPrice: item.unitPrice || item.price || "0",
-          lineTotal: item.lineTotal || String((item.quantity || 1) * parseFloat(item.unitPrice || item.price || "0")),
+          unitPrice: item.isFreeFromScheme ? "0" : (item.unitPrice || item.price || "0"),
+          lineTotal: item.isFreeFromScheme ? "0" : (item.lineTotal || String((item.quantity || 1) * parseFloat(item.unitPrice || item.price || "0"))),
           productCode: item.productCode || item.sku || null,
           cartoonBarcode: item.cartoonBarcode || null,
           packingSize: item.packingSize || null,
           category: item.category || null,
           netWeightKgs: item.netWeightKgs || null,
           grossWeightKgs: item.grossWeightKgs || null,
+          isFreeFromScheme: Boolean(item.isFreeFromScheme),
+          schemeId: item.schemeId || null,
         }))
       );
 
@@ -5471,14 +5482,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
             productId: await resolveExternalProductId(item),
             description: item.description || item.name || "Item",
             quantity: item.quantity || 1,
-            unitPrice: item.unitPrice || item.price || "0",
-            lineTotal: item.lineTotal || String((item.quantity || 1) * parseFloat(item.unitPrice || item.price || "0")),
+            unitPrice: item.isFreeFromScheme ? "0" : (item.unitPrice || item.price || "0"),
+            lineTotal: item.isFreeFromScheme ? "0" : (item.lineTotal || String((item.quantity || 1) * parseFloat(item.unitPrice || item.price || "0"))),
             productCode: item.productCode || item.sku || null,
             cartoonBarcode: item.cartoonBarcode || null,
             packingSize: item.packingSize || null,
             category: item.category || null,
             netWeightKgs: item.netWeightKgs || null,
             grossWeightKgs: item.grossWeightKgs || null,
+            isFreeFromScheme: Boolean(item.isFreeFromScheme),
+            schemeId: item.schemeId || null,
           });
         }
       }

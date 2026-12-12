@@ -408,11 +408,16 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteProductScheme(id: string): Promise<boolean> {
-    // First remove references to this scheme from invoice line items
+    // First remove references to this scheme from invoice and sales order line items
     await db
       .update(invoiceLineItems)
       .set({ schemeId: null, isFreeFromScheme: false })
       .where(eq(invoiceLineItems.schemeId, id));
+
+    await db
+      .update(salesOrderLineItems)
+      .set({ schemeId: null, isFreeFromScheme: false })
+      .where(eq(salesOrderLineItems.schemeId, id));
 
     // Then delete the scheme itself
     const result = await db

@@ -23,6 +23,21 @@ function findFile(filename: string): string | null {
 }
 
 /**
+ * Idempotent schema check: ensures sales_order_line_items has scheme tracking columns.
+ */
+export async function ensureSalesOrderSchemeColumns(): Promise<void> {
+  try {
+    await db.execute(sql`
+      ALTER TABLE sales_order_line_items
+        ADD COLUMN IF NOT EXISTS is_free_from_scheme boolean DEFAULT false,
+        ADD COLUMN IF NOT EXISTS scheme_id varchar REFERENCES product_schemes(id)
+    `);
+  } catch (err: any) {
+    console.error("[schema] Failed to ensure sales_order_line_items scheme columns:", err?.message);
+  }
+}
+
+/**
  * Idempotent backfill: recalculates stored subtotal/total for any invoice where
  * the stored subtotal does not match the sum of its line items.
  * Introduced to fix invoices 1626 and 1879 which had stale stored values.

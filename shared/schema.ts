@@ -301,6 +301,8 @@ export const salesOrderLineItems = pgTable("sales_order_line_items", {
   category: text("category"),
   netWeightKgs: decimal("net_weight_kgs", { precision: 10, scale: 3 }),
   grossWeightKgs: decimal("gross_weight_kgs", { precision: 10, scale: 3 }),
+  isFreeFromScheme: boolean("is_free_from_scheme").default(false),
+  schemeId: varchar("scheme_id").references(() => productSchemes.id),
   createdAt: timestamp("created_at").defaultNow(),
 });
 

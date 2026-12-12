@@ -52,6 +52,8 @@ interface SalesOrderLineItem {
   category?: string | null;
   netWeightKgs?: number;
   grossWeightKgs?: number;
+  isFreeFromScheme?: boolean | null;
+  schemeId?: string | null;
 }
 
 interface SalesOrder {
@@ -89,6 +91,10 @@ export default function SalesOrderView() {
 
   const { data: products = [] } = useQuery<any[]>({
     queryKey: ["/api/products"],
+  });
+
+  const { data: schemes = [] } = useQuery<any[]>({
+    queryKey: ["/api/schemes"],
   });
 
   useEffect(() => {
@@ -276,9 +282,18 @@ export default function SalesOrderView() {
 
   const handlePrint = () => window.print();
 
-  // Build categorized items
+  // Create scheme lookup map
+  const schemeMap = new Map<string, string>();
+  schemes.forEach((scheme: any) => {
+    schemeMap.set(scheme.id, scheme.name || "");
+  });
+
+  const regularItems = lineItems.filter((item) => !item.isFreeFromScheme);
+  const schemeItems = lineItems.filter((item) => item.isFreeFromScheme);
+
+  // Build categorized items for regular items
   const categorizedItems: { [key: string]: typeof lineItems } = {};
-  lineItems.forEach((item) => {
+  regularItems.forEach((item) => {
     const cat = item.category || "Uncategorized";
     if (!categorizedItems[cat]) categorizedItems[cat] = [];
     categorizedItems[cat].push(item);
@@ -302,7 +317,8 @@ export default function SalesOrderView() {
 
   type TableRow =
     | { type: "category"; category: string }
-    | { type: "item"; item: (typeof lineItems)[0]; srNo: number };
+    | { type: "item"; item: (typeof lineItems)[0]; srNo: number; isScheme: boolean }
+    | { type: "schemeName"; schemeName: string };
 
   const allRows: TableRow[] = [];
   let srCounter = 0;
@@ -310,9 +326,19 @@ export default function SalesOrderView() {
     allRows.push({ type: "category", category });
     categorizedItems[category].forEach((item) => {
       srCounter++;
-      allRows.push({ type: "item", item, srNo: srCounter });
+      allRows.push({ type: "item", item, srNo: srCounter, isScheme: false });
     });
   });
+
+  if (schemeItems.length > 0) {
+    allRows.push({ type: "category", category: "Promotional Schemes" });
+    schemeItems.forEach((item) => {
+      allRows.push({ type: "item", item, srNo: 0, isScheme: true });
+      if (item.schemeId && schemeMap.has(item.schemeId)) {
+        allRows.push({ type: "schemeName", schemeName: schemeMap.get(item.schemeId) || "" });
+      }
+    });
+  }
 
   const ROWS_PER_PAGE = 22;
   const MAX_ROWS_WITH_SUMMARY = 12;
@@ -469,13 +495,24 @@ export default function SalesOrderView() {
                       </tr>
                     );
                   }
+                  if (row.type === "schemeName") {
+                    return (
+                      <tr key={`scheme-${pageIndex}-${idx}`}>
+                        <td style={{ border: "none" }}></td>
+                        <td style={{ border: "none" }}></td>
+                        <td colSpan={5} style={{ fontSize: "inherit", fontStyle: "italic", textAlign: "left", backgroundColor: "white", color: "#555", padding: "1px 8px 4px 8px" }}>
+                          {row.schemeName}
+                        </td>
+                      </tr>
+                    );
+                  }
                   const item = row.item;
                   const prod = item.productId ? products.find((p: any) => p.id === item.productId) : null;
-                  const sd = prod?.schemeDescription?.trim() || null;
+                  const sd = !row.isScheme ? (prod?.schemeDescription?.trim() || null) : null;
                   return (
                     <Fragment key={`item-${pageIndex}-${idx}`}>
                     <tr>
-                      <td style={{ textAlign: "center" }}>{row.srNo}</td>
+                      <td style={{ textAlign: "center" }}>{row.isScheme ? "" : row.srNo}</td>
                       <td>{item.productCode || "—"}</td>
                       <td>{item.packingSize ? item.packingSize.replace(/GM/g, "G") : "—"}</td>
                       <td>{item.description}</td>
